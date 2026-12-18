@@ -1,0 +1,36 @@
+Credits - AuthUX for WacOS
+==========================
+
+AuthUX
+  By the World Windows Federation and contributors
+  https://github.com/world-windows-federation/AuthUX
+
+  Contributors (from the project's git history):
+    wiktorwiktor12
+    Amrsatrio
+    rounk-ctrl
+    AM_Erizur
+    aubymori
+    CatmanFan
+    LuisYeah1234-hub
+    Isabella Lulamoon
+    __haeppy
+
+ConsoleLogon
+  AuthUX is based on the ConsoleLogon decompilation:
+  https://github.com/world-windows-federation/ConsoleLogon
+
+macOS-style changes
+  The macOS-style lock and sign-in screen, the installer, the uninstaller and the safety tools in this
+  folder were made for WacOS on top of AuthUX.
+
+License
+  AuthUX, ConsoleLogon and these changes are licensed under the GNU General Public License v3.0
+  (see LICENSE.txt). The complete source code of this AuthUX.dll is the AuthUX-source zip attached to
+  the same GitHub release as this package.
+
+Not included
+  This package does not contain Apple fonts, symbols or wallpapers. The icons and the default
+  background in AuthUX.dll were drawn for this project. If the SF Pro Text font is installed for all
+  users (C:\Windows\Fonts), AuthUX uses it for text and SF Symbols icons; otherwise the text uses a similar
+  Windows font and the icons come from Segoe Fluent Icons (part of Windows 11).

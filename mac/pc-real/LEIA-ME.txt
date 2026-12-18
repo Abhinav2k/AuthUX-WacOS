@@ -1,0 +1,37 @@
+AuthUX (tela de logon/bloqueio estilo Mac) - COMO DESFAZER
+
+O AuthUX so troca 2 valores do registro (DllPath) e poe C:\Windows\System32\AuthUX.dll.
+Desfazer = voltar os 2 valores. Os originais estao em original-LogonUX.reg e original-LockScreenHost.reg.
+
+0) Protecoes automaticas (nao precisa fazer nada):
+   - se a tela do AuthUX cair ou travar 3 vezes seguidas antes de funcionar, a propria DLL passa para a tela
+     do Windows na hora, sem reiniciar (e o vigia volta o registro);
+   - no Modo de Seguranca a tela e sempre a do Windows;
+   - o vigia (tarefa AuthUX-Vigia) volta a tela do Windows se ela ficar parada/preta por ~1 min ou se o
+     LogonUI cair 3 vezes em 2 min;
+   - na tela do AuthUX: Ctrl+Alt+Shift+W duas vezes = tela do Windows.
+   Interruptor manual: criar o arquivo C:\ProgramData\AuthUX\desligado (vazio) = tela do Windows na proxima
+   vez que a tela abrir (Ctrl+Alt+Del, bloquear ou reiniciar). Apagar o arquivo = AuthUX de novo.
+
+1) Windows funcionando (ou Modo de Seguranca):
+   clique com o botao direito em C:\AuthUX-backup\restaurar.cmd > Executar como administrador.
+
+2) Tela de logon quebrada (tela preta, piscando, nao aparece a senha):
+   - espere 10 minutos: a rede de seguranca volta o logon padrao e reinicia sozinha; OU
+   - entre no WinRE: na tela de logon, Shift + clique em Reiniciar; se nem isso aparecer, desligue o PC
+     no botao 3 vezes durante o logo do Windows -> "Reparo automatico" -> Opcoes avancadas.
+     Solucao de problemas > Opcoes avancadas > Prompt de Comando, e digite:
+         C:\AuthUX-backup\restaurar.cmd
+     (se nao achar, troque C: por D:, E:... -- no WinRE as letras mudam)
+     Depois: wpeutil reboot
+   - pendrive de instalacao do Windows: Shift+F10 no primeiro passo abre o mesmo Prompt de Comando.
+
+3) Na mao, sem a ferramenta (regedit no WinRE): Arquivo > Carregar Hive >
+   C:\Windows\System32\config\SOFTWARE, nome AUTHUX; as chaves sao da TrustedInstaller, entao e preciso
+   tomar posse antes. Valores padrao:
+     ...\WindowsRuntime\ActivatableClassId\Windows.Internal.UI.Logon.Controller.LogonUX\DllPath
+         = %SystemRoot%\system32\Windows.UI.Logon.dll
+     ...\Windows.Internal.UI.Logon.Controller.LockScreenHost\DllPath
+         = %SystemRoot%\system32\logoncontroller.dll
+
+BitLocker: o C: esta SEM BitLocker (conferido em 27/11/2026), entao o WinRE nao pede chave de recuperacao.
