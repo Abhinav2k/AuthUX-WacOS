@@ -19,5 +19,7 @@
 #include "resource.h"
 #include "version.h"
 
+struct IDuiBehavior;
+
 EXTERN_C IMAGE_DOS_HEADER __ImageBase;
 #define HINST_THISCOMPONENT ((HINSTANCE)&__ImageBase)

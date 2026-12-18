@@ -698,6 +698,7 @@ HRESULT LogonViewManager::ReportResultUIThread(
 
 	// estilo Mac: senha aceita -> saída do macOS 27 (o bloco do usuário some e o relógio se dissolve). Só no sucesso:
 	// com a senha errada o Windows também passa pelo "Welcome", então o sinal certo é este resultado.
+	bool delayUnlockAnim = false;
 	{
 		void MacCompLog(const wchar_t* msg);  // logonframe.cpp (macoverlay.inl)
 		void MacSaidaDesbloqueio();          // logonframe.cpp
@@ -705,7 +706,10 @@ HRESULT LogonViewManager::ReportResultUIThread(
 		swprintf_s(m, L"resultado do logon: 0x%08X / 0x%08X (motivo %d)", (unsigned)ntStatus, (unsigned)ntSubStatus, (int)reason);
 		MacCompLog(m);
 		if (ntStatus >= 0 && (reason == LC::LogonUIRequestReason_LogonUIUnlock || reason == LC::LogonUIRequestReason_LogonUILogon))
+		{
 			MacSaidaDesbloqueio();
+			delayUnlockAnim = true;
+		}
 	}
 
 	ComPtr<WF::IAsyncOperation<LCPD::ReportResultInfo*>> asyncOp;
@@ -713,7 +717,7 @@ HRESULT LogonViewManager::ReportResultUIThread(
 
 	ComPtr<LogonViewManager> thisRef = this;
 
-	HRESULT hr = StartOperationAndThen<WF::IAsyncOperationCompletedHandler<LCPD::ReportResultInfo*>>(asyncOp.Get(), [completion, thisRef, this](HRESULT hrAction, WF::IAsyncOperation<LCPD::ReportResultInfo*>* asyncOp) -> HRESULT
+	HRESULT hr = StartOperationAndThen<WF::IAsyncOperationCompletedHandler<LCPD::ReportResultInfo*>>(asyncOp.Get(), [completion, thisRef, this, delayUnlockAnim](HRESULT hrAction, WF::IAsyncOperation<LCPD::ReportResultInfo*>* asyncOp) -> HRESULT
 	{
 		UNREFERENCED_PARAMETER(thisRef);
 		WI::AsyncDeferral<WI::CMarshaledInterfaceResult<LC::IReportCredentialsData>> completionRef = completion;
@@ -734,6 +738,36 @@ HRESULT LogonViewManager::ReportResultUIThread(
 		RETURN_IF_FAILED(factory->CreateReportCredentialsData(LC::LogonUICredProvResponse_LogonUIResponseDefault, statusMessage.Get(), &resultData)); // 667
 
 		m_lastReportResultInfo = resultInfo;
+		if (delayUnlockAnim)
+		{
+			struct MacPendingUnlock
+			{
+				WI::AsyncDeferral<WI::CMarshaledInterfaceResult<LC::IReportCredentialsData>> comp;
+				ComPtr<LC::IReportCredentialsData> data;
+			};
+			static MacPendingUnlock* s_pendingUnlock = nullptr;
+			if (s_pendingUnlock)
+			{
+				auto* prev = s_pendingUnlock;
+				s_pendingUnlock = nullptr;
+				prev->comp.GetResult().Set(prev->data.Get());
+				prev->comp.Complete(S_OK);
+				delete prev;
+			}
+			s_pendingUnlock = new MacPendingUnlock{ completionRef, resultData };
+			completeOnFailure.release();
+			SetTimer(nullptr, 0, 220, [](HWND, UINT, UINT_PTR id, DWORD) {
+				KillTimer(nullptr, id);
+				if (auto* p = s_pendingUnlock)
+				{
+					s_pendingUnlock = nullptr;
+					p->comp.GetResult().Set(p->data.Get());
+					p->comp.Complete(S_OK);
+					delete p;
+				}
+			});
+			return S_OK;
+		}
 		completionRef.GetResult().Set(resultData.Get());
 		completionRef.Complete(S_OK);
 		completeOnFailure.release();

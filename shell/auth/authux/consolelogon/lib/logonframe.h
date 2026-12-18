@@ -26,6 +26,10 @@ void MacUnreveal();
 void MacSetListaAberta(bool aberta);  // lista de usuários na tela (Trocar Usuário) até escolher um
 bool MacListaAberta();
 bool MacRevealed();
+bool MacCompActive();
+bool MacIgnoreResidualKey(WPARAM wParam);
+void MacEnsureEditFocus(bool immediate = false);
+wchar_t MacNumpadNavDigit(WPARAM vk, LPARAM lParam);
 
 class CLogonFrame : public DirectUI::HWNDElement
 {

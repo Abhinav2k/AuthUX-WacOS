@@ -605,6 +605,9 @@ static bool g_macRevealed = false;      // a pílula do PIN só aparece depois d
 static UINT_PTR g_macHideTimer = 0;
 static HHOOK g_macMouseHook = nullptr;
 static DWORD g_macShownAt = 0;
+static bool g_macWinHeldAtShow = false;
+static UINT_PTR g_macRevealTimer = 0;
+static UINT_PTR g_macFocusTimer = 0;
 static bool g_macStatus = false;   // tela de status do Windows (verificando/Welcome) à mostra
 static bool g_macStatusPreto = false;  // esse status escureceu a tela (sem PIN enviado: bloquear/desligar/sair)
 // animações: o bloco do usuário fica MacLift() mais baixo e sobe ao revelar; a pílula treme ao errar
@@ -657,6 +660,16 @@ int MacCompMenuHit(POINT pt);
 void MacCompMenuSetHot(int i);
 int MacCompMenuHot();
 int MacCompMenuCount();
+void MacCompMusicSetGlass(const BYTE* pbgra, int w, int h);
+void MacCompMusicSetPopGlass(const BYTE* pbgra, int w, int h);
+bool MacCompMusicSync(bool allowShow, RECT* outCardRc, RECT* outPopRc);
+bool MacCompMusicHover(POINT pt);
+int MacCompMusicMouse(POINT pt, bool down);
+bool MacCompMusicPtInCard(POINT pt);
+bool MacCompMusicExpanded();
+bool MacCompExpPinOpen();
+void MacCompSetExpPin(bool open);
+void MacCompMusicSetExpanded(bool open);
 HRESULT GetBitmapFromUserSID(CoTaskMemNativeString& SID, HBITMAP* outBitmap);  // usertileelement.cpp
 
 // quem está nesta sessão (a do Ctrl+Alt+Del): nome completo da conta (senão o nome de logon) e a foto dela
@@ -743,6 +756,8 @@ void MacCompBusy(bool busy);
 static bool g_macSeguranca = false;
 
 void MacOverlayDraw();
+static void MacSyncMusicWidget();
+static HWND MacVisibleEdit();
 static void MacBuildPills();
 static void MacHideLinks();
 static void MacClearPills();
@@ -839,8 +854,15 @@ void MacUnreveal()
 		return;
 	}
 	g_macShownAt = GetTickCount();
-	// a pílula já aparece aberta, sem precisar digitar ou clicar (o MacReveal ignora o 1,2 s depois da tela nova)
-	SetTimer(nullptr, 0, 1300, [](HWND, UINT, UINT_PTR id, DWORD) { KillTimer(nullptr, id); MacReveal(L"início"); });
+	g_macWinHeldAtShow = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+	if (g_macRevealTimer)
+		KillTimer(nullptr, g_macRevealTimer);
+	// revela rápido para acompanhar a entrada, mantendo proteção apenas contra o L residual de Win+L
+	g_macRevealTimer = SetTimer(nullptr, 0, 220, [](HWND, UINT, UINT_PTR id, DWORD) {
+		KillTimer(nullptr, id);
+		g_macRevealTimer = 0;
+		MacReveal(L"início");
+	});
 	if (g_macAnimTimer)
 	{
 		KillTimer(nullptr, g_macAnimTimer);
@@ -860,10 +882,21 @@ void MacUnreveal()
 
 void MacReveal(const wchar_t* why)
 {
-	if (GetTickCount() - g_macShownAt < 1200)
+	if (g_macCompOk && !MacVisibleEdit() && !g_macStatus)
+	{
+		if (g_macRevealTimer)
+			KillTimer(nullptr, g_macRevealTimer);
+		g_macRevealTimer = SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR id, DWORD) {
+			KillTimer(nullptr, id);
+			g_macRevealTimer = 0;
+			if (!g_macRevealed)
+				MacReveal(L"início");
+		});
 		return;
+	}
 	if (!g_macRevealed)
 		MacLog(L"PIN revelado por: %s", why);
+	MacEnsureEditFocus(true);
 	// (a pílula não fecha mais sozinha depois de 30 s parada: fica sempre à mostra)
 	if (g_macRevealed)
 		return;
@@ -964,6 +997,99 @@ static bool MacAltoContraste()
 	return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
 }
 static bool g_macContrasteInicial = false;
+bool MacCompActive() { return g_macCompOk; }
+
+bool MacIgnoreResidualKey(WPARAM wParam)
+{
+	if ((GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000))
+		return wParam == 'L' || wParam == L'l' || wParam == VK_LWIN || wParam == VK_RWIN;
+	return g_macWinHeldAtShow && (wParam == 'L' || wParam == L'l') && (GetTickCount() - g_macShownAt < 400);
+}
+
+wchar_t MacNumpadNavDigit(WPARAM vk, LPARAM lParam)
+{
+	if (lParam & 0x01000000)
+		return 0;
+	if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) || (GetAsyncKeyState(VK_MENU) & 0x8000) ||
+		(GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000) ||
+		(GetAsyncKeyState(VK_SHIFT) & 0x8000))
+		return 0;
+	switch (vk)
+	{
+	case VK_INSERT: return L'0';
+	case VK_END:    return L'1';
+	case VK_DOWN:   return L'2';
+	case VK_NEXT:   return L'3';
+	case VK_LEFT:   return L'4';
+	case VK_CLEAR:  return L'5';
+	case VK_RIGHT:  return L'6';
+	case VK_HOME:   return L'7';
+	case VK_UP:     return L'8';
+	case VK_PRIOR:  return L'9';
+	default:        return 0;
+	}
+}
+
+static bool MacFocusIsInput()
+{
+	HWND f = GetFocus();
+	if (!f || !IsWindow(f) || !IsWindowVisible(f))
+		return false;
+	for (auto& e : g_macEdits)
+		if (e.hwnd == f)
+			return true;
+	wchar_t cls[32] = L"";
+	GetClassNameW(f, cls, ARRAYSIZE(cls));
+	return _wcsicmp(cls, L"Edit") == 0 || _wcsicmp(cls, L"ComboBox") == 0 || _wcsicmp(cls, L"ComboLBox") == 0;
+}
+
+static void MacApplyEditFocusNow()
+{
+	auto frame = CLogonFrame::GetSingleton();
+	if (!frame || !IsWindow(frame->GetHWND()) || !IsWindowVisible(frame->GetHWND()))
+		return;
+	if (g_macStatus || MacListaAberta() || MacCompMenuOpen() || MacCompAlertOpen() || frame->MacSecurityOptionsOpen())
+		return;
+	if (UserList* ul = frame->m_activeUserList ? frame->m_activeUserList : frame->m_LogonUserList)
+		if (!ul->GetVisible() || !ul->GetZoomedTile() || ul->MacVisibleTiles() > 1)
+			return;
+	if (MacFocusIsInput())
+		return;
+	for (auto& e : g_macEdits)
+	{
+		if (e.hwnd && IsWindow(e.hwnd) && IsWindowVisible(e.hwnd) && IsWindowEnabled(e.hwnd))
+		{
+			HWND fh = frame->GetHWND();
+			HWND top = GetAncestor(fh, GA_ROOT);
+			if (!top)
+				top = fh;
+			HWND fg = GetForegroundWindow();
+			if (fg != top && (!fg || !IsChild(top, fg)))
+				SetForegroundWindow(top);
+			if (e.el)
+				e.el->SetKeyFocus();
+			if (GetFocus() != e.hwnd)
+				::SetFocus(e.hwnd);
+			int len = GetWindowTextLengthW(e.hwnd);
+			SendMessageW(e.hwnd, EM_SETSEL, len, len);
+			return;
+		}
+	}
+}
+
+void MacEnsureEditFocus(bool immediate)
+{
+	if (immediate)
+		MacApplyEditFocusNow();
+	if (g_macFocusTimer)
+		KillTimer(nullptr, g_macFocusTimer);
+	g_macFocusTimer = SetTimer(nullptr, 0, immediate ? 45 : 20, [](HWND, UINT, UINT_PTR id, DWORD) {
+		KillTimer(nullptr, id);
+		g_macFocusTimer = 0;
+		MacApplyEditFocusNow();
+	});
+}
+
 static LRESULT CALLBACK MacCoresProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR)
 {
 	if ((msg == WM_SYSCOLORCHANGE || msg == WM_THEMECHANGED) && MacAltoContraste() == g_macContrasteInicial)
@@ -971,6 +1097,8 @@ static LRESULT CALLBACK MacCoresProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 		MacLog(L"aviso de cores/tema do Windows ignorado (0x%04X): nada mudou", msg);
 		return 0;
 	}
+	if (msg == WM_SETFOCUS || (msg == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE))
+		MacEnsureEditFocus(false);
 	if (msg == WM_NCDESTROY)
 		RemoveWindowSubclass(hWnd, MacCoresProc, id);
 	return DefSubclassProc(hWnd, msg, wParam, lParam);
@@ -1039,11 +1167,68 @@ static LRESULT CALLBACK MacKeyHook(int code, WPARAM wParam, LPARAM lParam)
 			frame->OnSecurityOptionSelected(LC::LogonUISecurityOptions_Cancel);
 			return 1;
 		}
+		if (g_macCompOk && MacCompExpPinOpen())
+		{
+			MacCompSetExpPin(false);
+			return 1;
+		}
+		if (g_macCompOk && MacCompMusicExpanded())
+		{
+			MacCompMusicSetExpanded(false);
+			MacSyncMusicWidget();
+			return 1;
+		}
 		if (frame && frame->MacEscVoltaParaLista())
 		{
 			MacLog(L"Esc: volta para a lista de contas");
 			frame->MacSwitchUser();
 			return 1;
+		}
+	}
+	// digitação imediata e teclado numérico sem NumLock: converte direto no hook antes do IsDialogMessage/DirectUI roubar setas
+	if (code == HC_ACTION && g_macCompOk && !MacCompAlertOpen() && !MacCompMenuOpen() &&
+		!MacListaAberta() && !g_macStatus)
+	{
+		if (!(lParam & 0x80000000) && MacIgnoreResidualKey(wParam))
+			return 1;
+		wchar_t npDigit = MacNumpadNavDigit(wParam, lParam);
+		if (npDigit != 0)
+		{
+			if (!(lParam & 0x80000000))
+			{
+				if (MacCompMusicExpanded() && !MacCompExpPinOpen())
+					MacCompSetExpPin(true);
+				if (!MacFocusIsInput())
+					MacEnsureEditFocus(true);
+				MacReveal(L"tecla");
+				HWND ed = MacVisibleEdit();
+				if (ed && IsWindowEnabled(ed))
+				{
+					SendMessageW(ed, WM_CHAR, (WPARAM)npDigit, (lParam & 0x00FF0000) | 1);
+					return 1;
+				}
+			}
+			else if (HWND ed = MacVisibleEdit())
+			{
+				if (IsWindowEnabled(ed))
+					return 1;
+			}
+		}
+		if (!(lParam & 0x80000000))
+		{
+			bool mod = (GetAsyncKeyState(VK_CONTROL) & 0x8000) || (GetAsyncKeyState(VK_MENU) & 0x8000) ||
+				(GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000);
+			bool digitLike = (!mod && ((wParam >= '0' && wParam <= '9') || (wParam >= VK_NUMPAD0 && wParam <= VK_NUMPAD9) ||
+				(wParam >= 'A' && wParam <= 'Z') || wParam == VK_SPACE || wParam == VK_BACK ||
+				(wParam >= VK_OEM_1 && wParam <= VK_OEM_8)));
+			if (digitLike)
+			{
+				if (MacCompMusicExpanded() && !MacCompExpPinOpen())
+					MacCompSetExpPin(true);
+				if (!MacFocusIsInput())
+					MacEnsureEditFocus(true);
+				MacReveal(L"tecla");
+			}
 		}
 	}
 	return CallNextHookEx(g_macKeyHook, code, wParam, lParam);
@@ -1095,6 +1280,64 @@ static LRESULT CALLBACK MacMouseHook(int code, WPARAM wParam, LPARAM lParam)
 			}
 			if (wParam == WM_LBUTTONUP || wParam == WM_RBUTTONUP)
 				return 1;
+		}
+	}
+	if (code == HC_ACTION && g_macCompOk && !MacCompAlertOpen() && !MacCompMenuOpen())
+	{
+		auto frame = CLogonFrame::GetSingleton();
+		POINT pt = ((MOUSEHOOKSTRUCT*)lParam)->pt;
+		if (frame && ScreenToClient(frame->GetHWND(), &pt))
+		{
+			if (wParam == WM_MOUSEMOVE)
+			{
+				static POINT s_lastHoverPt = { -1, -1 };
+				if (pt.x != s_lastHoverPt.x || pt.y != s_lastHoverPt.y)
+				{
+					s_lastHoverPt = pt;
+					MacCompMusicHover(pt);
+				}
+			}
+			else if (wParam == WM_LBUTTONDOWN || wParam == WM_LBUTTONDBLCLK)
+			{
+				bool hit = MacCompMusicMouse(pt, true) >= 0;
+				if (hit || MacCompMusicPtInCard(pt))
+				{
+					MacEnsureEditFocus(true);
+					if (hit)
+						MacSyncMusicWidget();
+					return 1;
+				}
+			}
+			else if (wParam == WM_LBUTTONUP)
+			{
+				int hit = MacCompMusicMouse(pt, false);
+				if (hit >= 0 || MacCompMusicPtInCard(pt))
+				{
+					MacEnsureEditFocus(true);
+					if (hit == 40)
+					{
+						if (HWND ed = MacVisibleEdit())
+						{
+							PostMessageW(ed, WM_KEYDOWN, VK_RETURN, 0);
+							PostMessageW(ed, WM_KEYUP, VK_RETURN, 0xC0000001);
+						}
+					}
+					if (hit >= 0)
+					{
+						MacSyncMusicWidget();
+						if (hit == 3 && !MacCompMusicExpanded())
+							SetTimer(nullptr, 0, 1650, [](HWND, UINT, UINT_PTR id, DWORD) {
+								KillTimer(nullptr, id);
+								MacSyncMusicWidget();
+							});
+						SetTimer(nullptr, 0, 120, [](HWND, UINT, UINT_PTR id, DWORD) {
+							KillTimer(nullptr, id);
+							MacSyncMusicWidget();
+						});
+					}
+					return 1;
+				}
+			}
 		}
 	}
 	if (code == HC_ACTION && wParam == WM_LBUTTONUP && g_macCompOk)
@@ -1595,23 +1838,90 @@ void MacLogChar(HWND hwnd, wchar_t c)
 	UNREFERENCED_PARAMETER(c);  // sem log por tecla
 }
 
+static void MacHideLinksRec(DirectUI::Element* el, ATOM idLink, ATOM idFieldParent)
+{
+	if (!el || !idLink)
+		return;
+	if (el->GetID() == idLink)
+	{
+		if (el->GetVisible() || el->GetLayoutPos() != -3)
+		{
+			el->SetLayoutPos(-3);
+			el->SetVisible(false);
+		}
+		if (idFieldParent)
+		{
+			if (DirectUI::Element* fp = el->GetParent(); fp && fp->GetID() == idFieldParent)
+			{
+				if (fp->GetVisible() || fp->GetLayoutPos() != -3)
+				{
+					fp->SetLayoutPos(-3);
+					fp->SetVisible(false);
+				}
+				if (DirectUI::Element* fc = fp->GetParent(); fc && fc != CLogonFrame::GetSingleton() &&
+					fc->GetID() == 0 && fc->FindDescendent(idFieldParent) == fp)
+				{
+					if (fc->GetVisible() || fc->GetLayoutPos() != -3)
+					{
+						fc->SetLayoutPos(-3);
+						fc->SetVisible(false);
+					}
+				}
+			}
+		}
+		return;
+	}
+	DirectUI::Value* cv = nullptr;
+	if (auto* ch = el->GetChildren(&cv))
+		for (UINT i = 0; i < ch->GetSize(); ++i)
+			MacHideLinksRec(ch->GetItem(i), idLink, idFieldParent);
+	if (cv)
+		cv->Release();
+}
+
 static void MacHideLinks()
 {
-	if (g_macFails >= 3)
-		return;
 	auto frame = CLogonFrame::GetSingleton();
 	if (!frame)
 		return;
-	DirectUI::Element* link = frame->FindDescendent(DirectUI::StrToID(L"CommandLink"));
-	if (!link)
-		return;
-	// só mexe se estiver visível: refazer o layout do DirectUI a cada 200 ms movia o campo (e o bloco pulava)
-	for (DirectUI::Element* e = link; e; e = (e == link ? link->GetParent() : nullptr))
+	if (g_macFails < 3)
 	{
-		if (!e->GetVisible() && e->GetLayoutPos() == -3)
-			continue;
-		e->SetLayoutPos(-3);
-		e->SetVisible(false);
+		ATOM idLink = DirectUI::StrToID(L"CommandLink");
+		ATOM idFieldParent = DirectUI::StrToID(L"FieldParent");
+		if (idLink)
+			MacHideLinksRec(frame, idLink, idFieldParent);
+	}
+	if (g_macCompOk && !MacListaAberta())
+	{
+		ATOM idDbf = DirectUI::StrToID(L"DialogButtonFrame");
+		if (DirectUI::Element* dbf = idDbf ? frame->FindDescendent(idDbf) : nullptr)
+		{
+			bool needDbf = false;
+			static const wchar_t* const dlgIds[] = { L"Ok", L"Yes", L"No", L"Cancel", L"OtherTiles" };
+			for (const wchar_t* id : dlgIds)
+			{
+				ATOM a = DirectUI::StrToID(id);
+				if (DirectUI::Element* b = a ? dbf->FindDescendent(a) : nullptr)
+					if (b->GetVisible() && b->GetLayoutPos() != -3)
+					{
+						needDbf = true;
+						break;
+					}
+			}
+			ATOM idLink2 = DirectUI::StrToID(L"CommandLink");
+			if (g_macFails >= 3 && idLink2 && dbf->FindDescendent(idLink2))
+				needDbf = true;
+			if (!needDbf && (dbf->GetVisible() || dbf->GetLayoutPos() != -3))
+			{
+				dbf->SetLayoutPos(-3);
+				dbf->SetVisible(false);
+			}
+			else if (needDbf && (!dbf->GetVisible() || dbf->GetLayoutPos() == -3))
+			{
+				dbf->SetLayoutPos(-1);
+				dbf->SetVisible(true);
+			}
+		}
 	}
 }
 
@@ -2114,13 +2424,13 @@ void CLogonFrame::ShowSecurityOptions(LC::LogonUISecurityOptions SecurityOptsFla
 	// fileira de botões redondos de vidro (SF Symbols) com o nome embaixo e o Cancelar em cápsula (maccomp.cpp)
 	if (g_macCompOk)
 	{
-		// glifos: lock.fill, person.2.fill, rectangle.portrait.and.arrow.right, key.fill, xmark.octagon.fill
+		// glifos em Segoe Fluent Icons (instalada em C:\Windows\Fonts, sem caixas na sessão do logon)
 		struct { LC::LogonUISecurityOptions opt; MacTexto t; const wchar_t* glifo; } itens[] = {
-			{ LC::LogonUISecurityOptions_Lock, MT_BloquearTela, L"\xDBC0\xDFA1" },
-			{ LC::LogonUISecurityOptions_SwitchUser, MT_TrocarUsuario, L"\xDBC0\xDE6C" },
-			{ LC::LogonUISecurityOptions_LogOff, MT_EncerrarSessao, L"\xDBC3\xDEF5" },
-			{ LC::LogonUISecurityOptions_ChangePassword, MT_AlterarSenha, L"\xDBC1\xDFD6" },
-			{ LC::LogonUISecurityOptions_TaskManager, MT_ForcarEncerrar, L"\xDBC1\xDC8A" },
+			{ LC::LogonUISecurityOptions_Lock, MT_BloquearTela, L"\xE72E" },
+			{ LC::LogonUISecurityOptions_SwitchUser, MT_TrocarUsuario, L"\xE716" },
+			{ LC::LogonUISecurityOptions_LogOff, MT_EncerrarSessao, L"\xF3B1" },
+			{ LC::LogonUISecurityOptions_ChangePassword, MT_AlterarSenha, L"\xE8D7" },
+			{ LC::LogonUISecurityOptions_TaskManager, MT_ForcarEncerrar, L"\xEA39" },
 		};
 		g_macSegOpts.clear();
 		const wchar_t* nomes[8];
@@ -2605,6 +2915,8 @@ void CLogonFrame::SwitchToUserList(class UserList* userList)
 	if (cookie)
 		EndDefer(cookie);
 	passo(L"layout");
+	MacHideLinks();
+	MacEnsureEditFocus(true);
 
 }
 

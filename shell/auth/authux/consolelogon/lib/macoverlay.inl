@@ -204,20 +204,22 @@ static void MacText(ID2D1DeviceContext* dc, IDWriteFactory* dw, const wchar_t* s
 
 static void MacOverlayDrawLayered();
 
-// vidro da pílula: pedaço do fundo atrás dela, desfocado na CPU (reduz 8x com média e amplia com interpolação)
-static void MacCompGlassFor(RECT pill)
+// vidro em pílula/cartão: pedaço do fundo atrás do retângulo, desfocado na CPU (reduz 8x com média e amplia)
+static BYTE* MacBlurRegion(RECT rc, int* outW, int* outH)
 {
+	*outW = 0;
+	*outH = 0;
 	DIBSECTION ds = {};
 	if (!g_macBackground || GetObjectW(g_macBackground, sizeof(ds), &ds) != sizeof(ds) || !ds.dsBm.bmBits)
-		return;
+		return nullptr;
 	const BYTE* bg = (const BYTE*)ds.dsBm.bmBits;
 	int bw = ds.dsBm.bmWidth, bh = ds.dsBm.bmHeight, bs = ds.dsBm.bmWidthBytes;
 	bool bottomUp = ds.dsBmih.biHeight > 0;
-	int w = pill.right - pill.left, h = pill.bottom - pill.top;
+	int w = rc.right - rc.left, h = rc.bottom - rc.top;
 	if (w <= 0 || h <= 0)
-		return;
+		return nullptr;
 	const int F = 8, M = 48;
-	int rx = pill.left - M, ry = pill.top - M, rw = w + 2 * M, rh = h + 2 * M;
+	int rx = rc.left - M, ry = rc.top - M, rw = w + 2 * M, rh = h + 2 * M;
 	int sw = (rw + F - 1) / F, sh = (rh + F - 1) / F;
 	float* lowres = (float*)malloc(sizeof(float) * sw * sh * 3);
 	BYTE* out = (BYTE*)malloc((size_t)w * h * 4);
@@ -225,7 +227,7 @@ static void MacCompGlassFor(RECT pill)
 	{
 		free(lowres);
 		free(out);
-		return;
+		return nullptr;
 	}
 	for (int sy = 0; sy < sh; ++sy)
 		for (int sx = 0; sx < sw; ++sx)
@@ -281,9 +283,85 @@ static void MacCompGlassFor(RECT pill)
 			}
 			o[3] = 255;
 		}
-	MacCompSetGlass(out, w, h);
 	free(lowres);
-	free(out);
+	*outW = w;
+	*outH = h;
+	return out;
+}
+
+static BYTE* MacLiquidGlassRegion(RECT rc, float rad, float d, float hazeDark, int* outW, int* outH)
+{
+	DIBSECTION ds = {};
+	if (!g_macBackground || GetObjectW(g_macBackground, sizeof(ds), &ds) != sizeof(ds) || !ds.dsBm.bmBits)
+		return nullptr;
+	return MacRenderRoundedLiquidGlass(
+		(const BYTE*)ds.dsBm.bmBits, ds.dsBm.bmWidth, ds.dsBm.bmHeight, ds.dsBm.bmWidthBytes,
+		ds.dsBmih.biHeight > 0, rc, rad, d, hazeDark, outW, outH);
+}
+
+static void MacCompGlassFor(RECT pill)
+{
+	int w = 0, h = 0;
+	float d = MacD();
+	float rad = (pill.bottom - pill.top) * 0.5f;
+	if (BYTE* out = MacLiquidGlassRegion(pill, rad, d, 0.08f, &w, &h))
+	{
+		MacCompSetGlass(out, w, h);
+		free(out);
+		return;
+	}
+	if (BYTE* out = MacBlurRegion(pill, &w, &h))
+	{
+		MacCompSetGlass(out, w, h);
+		free(out);
+	}
+}
+
+static void MacSyncMusicWidget()
+{
+	if (!g_macCompOk)
+		return;
+	auto frame = CLogonFrame::GetSingleton();
+	static ULONGLONG s_listSince = 0;
+	bool rawList = MacListaAberta();
+	if (!rawList && frame)
+		if (UserList* ul = frame->m_activeUserList ? frame->m_activeUserList : frame->m_LogonUserList)
+			rawList = !ul->GetVisible() || !ul->GetZoomedTile() || ul->MacVisibleTiles() > 1;
+	if (!rawList)
+		s_listSince = 0;
+	else if (!s_listSince)
+		s_listSince = GetTickCount64();
+	bool list = rawList && (g_macPedidoLista || (GetTickCount64() - s_listSince >= 450ULL));
+	bool allow = frame && IsWindowVisible(frame->GetHWND()) && !g_macStatus && !g_macSeguranca && !list && !MacCompMenuOpen();
+	RECT cardRc = {}, popRc = {};
+	if (MacCompMusicSync(allow, &cardRc, &popRc))
+	{
+		static RECT s_lastMusicRc = {}, s_lastPopRc = {};
+		static HBITMAP s_lastMusicBg = nullptr, s_lastPopBg = nullptr;
+		float d = MacD();
+		if (!IsRectEmpty(&cardRc) && (!EqualRect(&cardRc, &s_lastMusicRc) || s_lastMusicBg != g_macBackground))
+		{
+			s_lastMusicRc = cardRc;
+			s_lastMusicBg = g_macBackground;
+			int gw = 0, gh = 0;
+			if (BYTE* pix = MacLiquidGlassRegion(cardRc, 24.0f * d, d, 0.26f, &gw, &gh))
+			{
+				MacCompMusicSetGlass(pix, gw, gh);
+				free(pix);
+			}
+		}
+		if (!IsRectEmpty(&popRc) && (!EqualRect(&popRc, &s_lastPopRc) || s_lastPopBg != g_macBackground))
+		{
+			s_lastPopRc = popRc;
+			s_lastPopBg = g_macBackground;
+			int pw = 0, ph = 0;
+			if (BYTE* pix = MacLiquidGlassRegion(popRc, 20.0f * d, d, 0.30f, &pw, &ph))
+			{
+				MacCompMusicSetPopGlass(pix, pw, ph);
+				free(pix);
+			}
+		}
+	}
 }
 
 void MacOverlayDraw()
@@ -367,6 +445,7 @@ void MacOverlayDraw()
 	}
 	MacCompLayout(pill, true);
 	MacCompDots(GetWindowTextLengthW(edit));
+	MacSyncMusicWidget();
 }
 
 static void MacOverlayDrawLayered()
@@ -517,6 +596,7 @@ static VOID CALLBACK MacOverlayTick(HWND, UINT, UINT_PTR, DWORD)
 			mask = 0;  // sem os ícones do canto, não há onde pôr o Trocar Usuário
 		MacCompBar(mask, opts);
 	}
+	MacSyncMusicWidget();
 	static int lastLen = -1;
 	static HWND lastEdit = nullptr;
 	static HBITMAP lastBg = nullptr;
@@ -526,7 +606,7 @@ static VOID CALLBACK MacOverlayTick(HWND, UINT, UINT_PTR, DWORD)
 	if (edit)
 		GetWindowRect(edit, &er);
 	// a pílula fica sempre aberta: se alguma coisa fechou (tela refeita, troca de usuário), abre de novo
-	if (edit && !g_macRevealed && !g_macStatus && !MacListaAberta() && GetTickCount() - g_macShownAt > 1300)
+	if (edit && !g_macRevealed && !g_macStatus && !MacListaAberta() && GetTickCount() - g_macShownAt > 220)
 		MacReveal(L"sempre aberta");
 	int len = edit ? GetWindowTextLengthW(edit) : -1;
 	// lista de usuários na tela (Trocar Usuário na tela de logon): o campo do usuário que estava aberto continua

@@ -6,7 +6,7 @@
 				<element id="atom(LanguageBarParent)" layout="filllayout()" visible="false"/>
 			</element>
 			<element layout="borderlayout()">
-				<element id="atom(MacBloco)" layoutpos="client" layout="verticalflowlayout(1,2,2,2)" padding="rect(0rp,700rp,0rp,0rp)">
+				<element id="atom(MacBloco)" layoutpos="client" layout="verticalflowlayout(1,2,2,2)" padding="rect(0rp,620rp,0rp,0rp)">
 					<element layout="filllayout()">
 						<element id="atom(Locked)" visible="false" layout="verticalflowlayout(1,2,2,2)">
 							<element id="atom(LockedMessage)"/>
@@ -64,7 +64,7 @@
 									</element>
 								</element>
 							</element>
-							<element id="atom(DialogButtonFrame)" layout="flowlayout(0,1,2,2)" sheet="OptionsStyle" padding="rect(0rp, 0rp, 0rp, 0rp)" margin="rect(0rp, 10rp, 0rp, 5rp)">
+							<element id="atom(DialogButtonFrame)" layout="flowlayout(0,1,2,2)" sheet="OptionsStyle" padding="rect(0rp, 0rp, 0rp, 0rp)" margin="rect(0rp, 0rp, 0rp, 0rp)">
 								<button id="atom(SwitchUser)" content="resstr(12123)" accname="resstr(12140)" class="GenericButton" visible="false" shortcut="auto" layoutpos="none" width="0rp" height="0rp"/>
 								<button id="atom(OtherTiles)" content="resstr(12129)" accname="resstr(12141)" class="GenericButton" visible="false" shortcut="auto"/>
 								<button id="atom(Ok)" content="resstr(12125)" accname="resstr(12125)" class="GenericButton" visible="false"/>
@@ -130,7 +130,7 @@
 				<element id="atom(NonSelectorFieldsFrame)" visible="false" layout="verticalflowlayout(0,0,2)"/>
 			</element>
 			<element layout="borderlayout()">
-				<element layoutpos="left" width="0rp" height="sysmetric(50)"/>
+				<element layoutpos="left" width="0rp" height="0rp"/>
 				<element id="atom(CapsLockWarning)" layoutpos="none" layout="flowlayout(0,2,2,2)">
 					<element contentalign="middlecenter" content="icon(84, sysmetric(49), sysmetric(50), library(imageres.dll))"/>
 					<element content="resstr(11403)"/>
@@ -372,7 +372,7 @@
 					<ZoomableElement height="0rp" foreground="argb(0,0,0,0)" cursor="arrow" font="resstr(11804)" shadowintensity="0"/>
 				</if>
 			</if>
-			<RestrictedEdit width="176rp" height="30rp" font="resstr(11800)" shadowintensity="0" margin="rect(0rp, 10rp, 0rp, 6rp)" padding="rect(0rp, 0rp, 0rp, 0rp)" borderthickness="rect(0, 0, 0, 0)" bordercolor="white" accessible="true" accrole="42" background="argb(0,0,0,0)"/>
+			<RestrictedEdit width="176rp" height="30rp" font="resstr(11800)" shadowintensity="0" margin="rect(0rp, 0rp, 0rp, 0rp)" padding="rect(0rp, 0rp, 0rp, 0rp)" borderthickness="rect(0, 0, 0, 0)" bordercolor="white" accessible="true" accrole="42" background="argb(0,0,0,0)"/>
 			<if mousefocused="true">
 				<RestrictedEdit background="argb(0,0,0,0)"/>
 			</if>
@@ -387,40 +387,16 @@
 			</if>
 			<DUIComboBox width="176rp" height="26rp" font="resstr(11800)" shadowintensity="30" margin="rect(0rp, 4rp, 0rp, 0rp)" padding="rect(0rp, 1rp, 0rp, 0rp)" accessible="true"/>
 			<if id="atom(Submit)">
-				<Button background="argb(0,0,0,0)" margin="rect(0rp, 0rp, 0rp, 0rp)" width="0rp" height="0rp" visible="false" enabled="false" borderthickness="rect(0rp, 0rp, 0rp, 0rp)"/>
-				<if HighDPI="true">
-					<Button background="resbmp(12291,7,-1,0,0,1,1)"/>
-				</if>
-				<if keyfocused="true">
-					<Button background="resbmp(12286,7,-1,0,0,1,1)"/>
-					<if HighDPI="true">
-						<Button background="resbmp(12289,7,-1,0,0,1,1)"/>
-					</if>
-				</if>
-				<if mousefocused="true">
-					<Button background="resbmp(12286,7,-1,0,0,1,1)"/>
-					<if HighDPI="true">
-						<Button background="resbmp(12289,7,-1,0,0,1,1)"/>
-					</if>
-				</if>
-				<if pressed="true">
-					<Button background="resbmp(12287,7,-1,0,0,1,1)"/>
-					<if HighDPI="true">
-						<Button background="resbmp(12290,7,-1,0,0,1,1)"/>
-					</if>
-				</if>
+				<Button background="argb(0,0,0,0)" margin="rect(0rp, 0rp, 0rp, 0rp)" width="0rp" height="0rp" layoutpos="none" visible="false" enabled="false" borderthickness="rect(0rp, 0rp, 0rp, 0rp)"/>
 			</if>
 		</style>
 		<style resid="ScrollStyle">
-			<Viewer layoutpos="nineclient" margin="rect(0rp,  0rp, 12rp,  0rp)"/>
-			<Scrollbar padding="rect(0, 0, 0, 0)"/>
+			<Viewer layoutpos="nineclient" margin="rect(0rp, 0rp, 0rp, 0rp)"/>
+			<Scrollbar padding="rect(0, 0, 0, 0)" layoutpos="none"/>
 			<if visible="false">
 				<Scrollbar layoutpos="none"/>
 				<RepeatButton accessible="false"/>
 				<Thumb accessible="false"/>
-			</if>
-			<if vertical="true">
-				<ScrollBar layoutpos="nineright"/>
 			</if>
 			<if id="atom(lineup)">
 				<RepeatButton accessible="true" content="resbmp(12204, 2,-1,0,0,1,1)" contentalign="topcenter" accname="resstr(12117)" accrole="43"/>

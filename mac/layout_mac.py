@@ -10,7 +10,7 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 s = subprocess.run(['git', 'show', 'HEAD:resources/authui.xml'], cwd=RAIZ, capture_output=True).stdout.decode('utf-8')
 s = s.replace('\r\n', '\n')
 
-TOPO_BLOCO = 700  # espaço acima do bloco de baixo (rp); o bloco fica centralizado no que sobra
+TOPO_BLOCO = 620  # espaço acima do bloco de baixo (rp); 700rp transbordava em DPI >=125% (1080p) e gerava barra de rolagem
 
 
 def rep(a, b):
@@ -30,7 +30,7 @@ s, n = re.subn(r'(<element layout="borderlayout\(\)")(>\s*<element id="atom\(Sof
 assert n == 1
 # Trocar Usuário logo abaixo do campo
 rep('<element id="atom(DialogButtonFrame)" layout="flowlayout(0,1,2,2)" sheet="OptionsStyle" padding="rect(0rp, 10rp, 0rp, 0rp)" margin="rect(0rp, 30rp, 0rp, 5rp)">',
-    '<element id="atom(DialogButtonFrame)" layout="flowlayout(0,1,2,2)" sheet="OptionsStyle" padding="rect(0rp, 0rp, 0rp, 0rp)" margin="rect(0rp, 10rp, 0rp, 5rp)">')
+    '<element id="atom(DialogButtonFrame)" layout="flowlayout(0,1,2,2)" sheet="OptionsStyle" padding="rect(0rp, 0rp, 0rp, 0rp)" margin="rect(0rp, 0rp, 0rp, 0rp)">')
 rep('<element id="atom(Options)" layoutpos="bottom" visible="true" enabled="true" sheet="OptionsStyle" layout="filllayout()" height="96rp">',
     '<element id="atom(Options)" layoutpos="top" visible="true" enabled="true" sheet="OptionsStyle" layout="filllayout()" height="36rp">')
 rep('<element id="atom(OptionsButton)" layout="borderlayout()" padding="rect(34rp, 34rp, 34rp, 34rp)">',
@@ -93,9 +93,27 @@ rep('<ZoomableElement width="48rp" height="48rp" accessible="true"', '<ZoomableE
 # (lista de usuários: o código sobe os blocos acima da barra de baixo — UserList::MacListMode)
 rep('<if TileZoomed="false">\n\t\t\t\t<UserTile height="123rp"/>', '<if TileZoomed="false">\n\t\t\t\t<UserTile height="120rp"/>')
 
+rep('<element layoutpos="left" width="0rp" height="sysmetric(50)"/>', '<element layoutpos="left" width="0rp" height="0rp"/>')
+rep('<Viewer layoutpos="nineclient" margin="rect(0rp,  0rp, 12rp,  0rp)"/>', '<Viewer layoutpos="nineclient" margin="rect(0rp, 0rp, 0rp, 0rp)"/>')
+rep('''\t\t\t<Scrollbar padding="rect(0, 0, 0, 0)"/>
+\t\t\t<if visible="false">
+\t\t\t\t<Scrollbar layoutpos="none"/>
+\t\t\t\t<RepeatButton accessible="false"/>
+\t\t\t\t<Thumb accessible="false"/>
+\t\t\t</if>
+\t\t\t<if vertical="true">
+\t\t\t\t<ScrollBar layoutpos="nineright"/>
+\t\t\t</if>''',
+    '''\t\t\t<Scrollbar padding="rect(0, 0, 0, 0)" layoutpos="none"/>
+\t\t\t<if visible="false">
+\t\t\t\t<Scrollbar layoutpos="none"/>
+\t\t\t\t<RepeatButton accessible="false"/>
+\t\t\t\t<Thumb accessible="false"/>
+\t\t\t</if>''')
+
 # campo de senha em pílula de 120 x 22 (o miolo é o EDIT nativo, pintado de vidro pelo código)
 rep('<RestrictedEdit width="225rp" height="25rp" font="resstr(11800)" shadowintensity="75" margin="rect(0rp, 3rp, 0rp, 3rp)" padding="rect(0rp, 1rp, 0rp, 0rp)" borderthickness="rect(4, 4, 4, 4)" bordercolor="gray"',
-    '<RestrictedEdit width="176rp" height="30rp" font="resstr(11800)" shadowintensity="0" margin="rect(0rp, 10rp, 0rp, 6rp)" padding="rect(0rp, 0rp, 0rp, 0rp)" borderthickness="rect(0, 0, 0, 0)" bordercolor="white"')
+    '<RestrictedEdit width="176rp" height="30rp" font="resstr(11800)" shadowintensity="0" margin="rect(0rp, 0rp, 0rp, 0rp)" padding="rect(0rp, 0rp, 0rp, 0rp)" borderthickness="rect(0, 0, 0, 0)" bordercolor="white"')
 # a pílula é desenhada no fundo pelo código: o elemento não pinta nada
 s = s.replace('background="resbmp(11003, 7,-1,0,0,1,1)"', 'background="argb(0,0,0,0)"')
 rep('<RestrictedEdit background="resbmp(11002, 7,-1,0,0,1,1)" bordercolor="windowtext"/>', '<RestrictedEdit background="argb(0,0,0,0)"/>')

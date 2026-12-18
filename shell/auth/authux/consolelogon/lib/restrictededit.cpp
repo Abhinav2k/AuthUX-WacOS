@@ -11,9 +11,15 @@ static LRESULT CALLBACK MacEditParentProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
 {
 	if (uMsg == WM_CTLCOLOREDIT || uMsg == WM_CTLCOLORSTATIC)
 	{
+		HDC dc = (HDC)wParam;
+		if (MacCompActive())
+		{
+			SetTextColor(dc, RGB(255, 255, 255));
+			SetBkMode(dc, TRANSPARENT);
+			return (LRESULT)GetStockObject(NULL_BRUSH);
+		}
 		if (HBRUSH brush = MacGetGlassBrush((HWND)lParam))
 		{
-			HDC dc = (HDC)wParam;
 			SetTextColor(dc, RGB(255, 255, 255));
 			SetBkMode(dc, TRANSPARENT);
 			SetBrushOrgEx(dc, 0, 0, nullptr);
@@ -182,6 +188,32 @@ LRESULT CDUIRestrictedEdit::_sSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
 {
 	CDUIRestrictedEdit* edit = reinterpret_cast<CDUIRestrictedEdit*>(uIdSubclass);
 
+	if (MacCompActive())
+	{
+		if (uMsg == WM_NCPAINT)
+			return 0;
+		if (uMsg == WM_ERASEBKGND)
+			return 1;
+		if (uMsg == WM_PAINT)
+		{
+			PAINTSTRUCT ps;
+			BeginPaint(hWnd, &ps);
+			EndPaint(hWnd, &ps);
+			return 0;
+		}
+		if (uMsg == WM_STYLECHANGED)
+		{
+			LONG st = GetWindowLongW(hWnd, GWL_STYLE);
+			if (st & WS_BORDER)
+				SetWindowLongW(hWnd, GWL_STYLE, st & ~WS_BORDER);
+			LONG ex = GetWindowLongW(hWnd, GWL_EXSTYLE);
+			if ((ex & WS_EX_CLIENTEDGE) || !(ex & WS_EX_LAYERED))
+			{
+				SetWindowLongW(hWnd, GWL_EXSTYLE, (ex & ~WS_EX_CLIENTEDGE) | WS_EX_LAYERED);
+				SetLayeredWindowAttributes(hWnd, 0, 0, LWA_ALPHA);
+			}
+		}
+	}
 	// estilo Mac: a dica ("PIN", "Password") em branco 55% por cima do campo vazio, no lugar do cue banner cinza
 	if (uMsg == WM_PAINT)
 	{
@@ -195,11 +227,26 @@ LRESULT CDUIRestrictedEdit::_sSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
 		return r;
 	}
 	if (uMsg == WM_WINDOWPOSCHANGED || uMsg == WM_SHOWWINDOW)
+	{
 		MacEditChanged();
+		if (uMsg == WM_SHOWWINDOW && wParam == TRUE)
+			MacEnsureEditFocus(false);
+	}
+	if ((uMsg == WM_KEYDOWN || uMsg == WM_CHAR) && MacIgnoreResidualKey(wParam))
+		return 0;
+	if (uMsg == WM_KEYDOWN)
+	{
+		if (wchar_t numDigit = MacNumpadNavDigit(wParam, lParam))
+		{
+			MacReveal(L"tecla");
+			SendMessageW(hWnd, WM_CHAR, numDigit, (lParam & 0x00FF0000) | 1);
+			return 0;
+		}
+	}
 	if (uMsg == WM_CHAR || uMsg == WM_LBUTTONDOWN ||
 		(uMsg == WM_KEYDOWN && wParam != VK_LWIN && wParam != VK_RWIN && wParam != VK_SHIFT && wParam != VK_CONTROL && wParam != VK_MENU))
 	{
-		// a primeira tecla só revela o campo (como no Mac); Enter/Esc não são digitados nele
+		// a primeira tecla revela o campo imediatamente; Enter/Esc não são digitados nele
 		bool first = !MacRevealed();
 		MacReveal(uMsg == WM_LBUTTONDOWN ? L"clique no campo" : L"tecla");
 		if (first && MacRevealed() && uMsg == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE))
@@ -312,9 +359,19 @@ HWND CDUIRestrictedEdit::CreateHWND(HWND parentHwnd)
 		if (HWND parent = ::GetParent(newHwnd))
 			SetWindowSubclass(parent, MacEditParentProc, 0x4D4143, 0);
 		// a camada do Mac desenha a pílula, os pontos e o cursor: o campo do Windows fica 100% transparente
-		// (continua recebendo o teclado). Sem isso a seleção dele aparecia como um retângulo azul.
-		SetWindowLongW(newHwnd, GWL_EXSTYLE, GetWindowLongW(newHwnd, GWL_EXSTYLE) | WS_EX_LAYERED);
+		// (continua recebendo o teclado). Sem isso a seleção ou borda aparecia embaixo da pílula.
+		LONG st = GetWindowLongW(newHwnd, GWL_STYLE);
+		if (st & WS_BORDER)
+			SetWindowLongW(newHwnd, GWL_STYLE, st & ~WS_BORDER);
+		LONG ex = GetWindowLongW(newHwnd, GWL_EXSTYLE);
+		SetWindowLongW(newHwnd, GWL_EXSTYLE, (ex & ~WS_EX_CLIENTEDGE) | WS_EX_LAYERED);
 		SetLayeredWindowAttributes(newHwnd, 0, 0, LWA_ALPHA);
+		if (MacCompActive())
+		{
+			HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+			if (rgn && !SetWindowRgn(newHwnd, rgn, TRUE))
+				DeleteObject(rgn);
+		}
 
 		bool bIsPasswordEdit = false;
 
@@ -327,6 +384,7 @@ HWND CDUIRestrictedEdit::CreateHWND(HWND parentHwnd)
 			SetPasswordCharacter(0x2007);  // estilo Mac: caractere invisível; os pontos são desenhados no WM_PAINT
 
 		classValue->Release();
+		MacEnsureEditFocus(false);
 	}
 	return newHwnd;
 }

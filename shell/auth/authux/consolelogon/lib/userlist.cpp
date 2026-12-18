@@ -279,9 +279,24 @@ int UserList::MacVisibleTiles()
 	return n;
 }
 
+static void MacConfigureScrollbars(DirectUI::Element* container, bool list)
+{
+	if (!container)
+		return;
+	ATOM idUlf = DirectUI::StrToID(L"UserListFrame");
+	if (auto* sv = idUlf ? (DirectUI::BaseScrollViewer*)container->FindDescendent(idUlf) : nullptr)
+	{
+		sv->SetXScrollable(false);
+		sv->SetXBarVisibility(1);
+		sv->SetYScrollable(list);
+		sv->SetYBarVisibility(1);  // Never: evita barra de rolagem clássica do Win7 no canto inferior direito
+	}
+}
+
 void UserList::MacListMode(bool list)
 {
 	MacSetListaAberta(list);
+	MacConfigureScrollbars(m_UserListContainer, list);
 	int dpi = GetScreenDPI();
 	// a lista (uma linha por usuário) fica um pouco acima do meio do bloco de baixo, como no macOS 27 (~78% da tela)
 	// medido na VM: sem folga, a 1ª foto fica em 426*dpi/96 + 0,314*altura; a folga a põe em 78% em qualquer altura
@@ -464,7 +479,15 @@ DirectUI::Element* UserList::MacBlocoDeBaixo(bool guardar)
 			}
 		}
 	if (!guardar && s_bloco)
-		s_bloco->SetPadding(s_pad.left, s_pad.top, s_pad.right, s_pad.bottom);
+	{
+		int dpi = GetScreenDPI();
+		int H = GetSystemMetrics(SM_CYSCREEN);
+		int maxTop = H - MulDiv(200, dpi ? dpi : 96, 96);
+		if (maxTop < 0)
+			maxTop = 0;
+		int top = s_pad.top > maxTop ? maxTop : s_pad.top;
+		s_bloco->SetPadding(s_pad.left, top, s_pad.right, s_pad.bottom);
+	}
 	return s_bloco;
 }
 
@@ -522,7 +545,7 @@ HRESULT UserList::ZoomTile(CDUIUserTileElement* userTile)
     	}
 
         //bool bShouldHide = fieldData->m_isSelectorField && kind != LCPD::CredentialFieldKind_TileImage || (!(!bHidden && isVisibleInSelectedTile != 0) && kind != LCPD::CredentialFieldKind_TileImage);
-        bool bShouldHide = kind != LCPD::CredentialFieldKind_TileImage && (fieldData->m_isSelectorField || (!(!bHidden && isVisibleInSelectedTile != 0)));
+        bool bShouldHide = kind != LCPD::CredentialFieldKind_TileImage && (fieldData->m_isSelectorField || (!(!bHidden && isVisibleInSelectedTile != 0)) || (kind == LCPD::CredentialFieldKind_CommandLink && MacFailCount() < 3));
 
         DirectUI::Element* element = userTile->m_elementsArray[i];
         if (userTile->m_containersArray[i])
@@ -549,8 +572,20 @@ HRESULT UserList::ZoomTile(CDUIUserTileElement* userTile)
     userTile->m_bTileZoomed = true;
 
     MacTileLayout(userTile, false);
-	userTile->m_capsLockWarning->SetLayoutPos(-3);
+	if (userTile->m_capsLockWarning)
+	{
+		userTile->m_capsLockWarning->SetLayoutPos(-3);
+		userTile->m_capsLockWarning->SetVisible(false);
+		if (auto* capsRow = userTile->m_capsLockWarning->GetParent())
+		{
+			capsRow->SetLayoutPos(-3);
+			capsRow->SetVisible(false);
+		}
+	}
 	m_UserListSelector->SetWidth(GetSystemMetrics(SM_CXSCREEN));
+	MacBlocoDeBaixo(true);
+	MacBlocoDeBaixo(false);
+	MacConfigureScrollbars(m_UserListContainer, false);
 
     DWORD cookie2;
     userTile->StartDefer(&cookie2);
@@ -565,16 +600,6 @@ HRESULT UserList::ZoomTile(CDUIUserTileElement* userTile)
     SetVisibleDownTree(true,userTile,userTile->FindDescendent(DirectUI::StrToID(L"NonSelectorFieldsFrame")));
     SetEnabledDownTree(true,userTile,userTile->FindDescendent(DirectUI::StrToID(L"NonSelectorFieldsFrame")));
 
-    //todo: password field text setkeyfocus
-
-	if (EditFieldToFocus)
-	{
-		//userTile->SetKeyFocus();
-		EditFieldToFocus->SetKeyFocus();
-		//EditFieldToFocus->SetActive(7);
-		SendMessageW(EditFieldToFocus->GetHWND(), 0xB1u, 0, -1);
-	}
-
     //CLogonFrame::GetSingleton()->SetOptions(257 & ~0x20u);
 	if (CLogonFrame::GetSingleton()->m_currentReason == LC::LogonUIRequestReason_LogonUIChange)
 		CLogonFrame::GetSingleton()->SetOptions(MessageOptionFlag::Cancel | MessageOptionFlag::Accessibility | MessageOptionFlag::ShutDownFrame);
@@ -586,6 +611,23 @@ HRESULT UserList::ZoomTile(CDUIUserTileElement* userTile)
 
     if (cookie)
         EndDefer(cookie);
+
+	// focar o campo somente depois do EndDefer garante que o EDIT já exista e receba teclas a partir de 0 ms
+	if (EditFieldToFocus)
+	{
+		EditFieldToFocus->SetKeyFocus();
+		HWND eh = EditFieldToFocus->GetHWND();
+		if (eh && IsWindow(eh))
+		{
+			if (auto* f = CLogonFrame::GetSingleton())
+				if (HWND top = GetAncestor(f->GetHWND(), GA_ROOT))
+					SetForegroundWindow(top);
+			if (GetFocus() != eh)
+				::SetFocus(eh);
+			SendMessageW(eh, 0xB1u, 0, -1);
+		}
+	}
+	MacEnsureEditFocus(true);
 
 	return S_OK;
 }

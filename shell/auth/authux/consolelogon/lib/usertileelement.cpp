@@ -284,10 +284,17 @@ void MacShowHiddenLinks()
 	auto frame = CLogonFrame::GetSingleton();
 	if (!frame)
 		return;
-	auto link = (CAdvisableButton*)frame->FindDescendent(DirectUI::StrToID(L"CommandLink"));
-	if (!link || !link->m_owningElement)
+	CDUIUserTileElement* tile = nullptr;
+	if (auto* ul = frame->m_activeUserList ? frame->m_activeUserList : frame->m_LogonUserList)
+		tile = ul->GetZoomedTile();
+	if (!tile)
+	{
+		auto link = (CAdvisableButton*)frame->FindDescendent(DirectUI::StrToID(L"CommandLink"));
+		if (link)
+			tile = link->m_owningElement;
+	}
+	if (!tile)
 		return;
-	CDUIUserTileElement* tile = link->m_owningElement;
 	for (int i = 0; i < tile->fieldsArray.GetSize(); ++i)
 	{
 		CFieldWrapper* f = nullptr;
